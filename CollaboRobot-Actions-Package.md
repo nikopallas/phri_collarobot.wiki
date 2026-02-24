@@ -116,8 +116,10 @@ All named arm positions are stored in a single TOML file:
 
 ```toml
 # Gripper calibration (0.0 = fully open, 1.0 = fully closed)
-gripper_open  = 0.0
-gripper_close = 0.65          # set this after calibrating with test_gripper
+gripper_open       = 0.0
+gripper_close      = 0.65    # set this after calibrating with test_gripper
+gripper_speed      = 1.0     # 0.0–1.0; sent via SetParameters to the controller node
+gripper_max_effort = 50.0    # max effort in Newtons passed to GripperCommand
 
 [home]
 joints          = [0.0, -0.35, 0.0, -1.57, 0.0, 0.0]
@@ -256,12 +258,12 @@ ros2 run collarobot_actions pick_place_node
 
 ```bash
 # Default: uses "pick" and "place" positions, carriage check enabled
-ros2 action send_goal --feedback /pick_place_node/pick_place \
+ros2 action send_goal --feedback /collarobot/pick_place \
     collarobot_msgs/action/PickPlace \
     '{ignore_carriage: false, pick_position: "", place_position: ""}'
 
 # Custom positions, skip carriage check
-ros2 action send_goal --feedback /pick_place_node/pick_place \
+ros2 action send_goal --feedback /collarobot/pick_place \
     collarobot_msgs/action/PickPlace \
     '{ignore_carriage: true, pick_position: "bin_a", place_position: "conveyor"}'
 ```
@@ -369,18 +371,22 @@ ros2 run collarobot_actions gesture_node
 
 ```bash
 # Play "wiggle", return to home afterwards
-ros2 action send_goal --feedback /gesture_node/gesture \
+ros2 action send_goal --feedback /collarobot/gesture \
     collarobot_msgs/action/Gesture \
     '{gesture_name: "wiggle", return_position: "home"}'
 
 # Play "invite" without returning anywhere
-ros2 action send_goal --feedback /gesture_node/gesture \
+ros2 action send_goal --feedback /collarobot/gesture \
     collarobot_msgs/action/Gesture \
     '{gesture_name: "invite", return_position: ""}'
 ```
 
 Feedback publishes `state` (`EXECUTING` or `RETURNING`), `waypoint_index`, and
 `waypoint_count`. The result reports `success: true` on completion.
+
+> After the gesture finishes the arm settles for **1 s** before the return move
+> starts. The return move duration is taken from `time_from_start` in
+> `positions.toml` for the named position.
 
 ---
 
@@ -441,9 +447,10 @@ and a message describing what failed and where.
 
 | Type | Name | Message | Direction |
 |------|------|---------|-----------|
-| Action server | `/pick_place_node/pick_place` | `collarobot_msgs/action/PickPlace` | in |
+| Action server | `/collarobot/pick_place` | `collarobot_msgs/action/PickPlace` | in |
 | Publisher | `/joint_trajectory_controller/joint_trajectory` | `trajectory_msgs/JointTrajectory` | out |
 | Action client | `/robotiq_gripper_controller/gripper_cmd` | `control_msgs/action/GripperCommand` | out |
+| Service client | `/robotiq_gripper_controller/set_parameters` | `rcl_interfaces/srv/SetParameters` | out |
 | Subscriber | `/joint_states` | `sensor_msgs/JointState` | in |
 | Subscriber | `/elmo/id1/carriage/position/get` | `std_msgs/Float32` | in |
 | Subscriber | `/elmo/id1/lift/position/get` | `std_msgs/Float32` | in |
@@ -452,7 +459,7 @@ and a message describing what failed and where.
 
 | Type | Name | Message | Direction |
 |------|------|---------|-----------|
-| Action server | `/gesture_node/gesture` | `collarobot_msgs/action/Gesture` | in |
+| Action server | `/collarobot/gesture` | `collarobot_msgs/action/Gesture` | in |
 | Publisher | `/joint_trajectory_controller/joint_trajectory` | `trajectory_msgs/JointTrajectory` | out |
 
 ### goto_carriage_lift (CLI only)
