@@ -1,0 +1,1 @@
+`export CYCLONEDDS_URI="<CycloneDDS><Internal><MultipleReceiveThreads>false</MultipleReceiveThreads></Internal></CycloneDDS>"`
