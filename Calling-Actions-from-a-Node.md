@@ -4,8 +4,8 @@ Example Python functions for sending goals to the two main action servers from a
 
 > **Action servers and namespaces**
 > Both servers run under the `collarobot` namespace, so their full paths are:
-> - `/collarobot/gesture_node/gesture`
-> - `/collarobot/pick_place_node/pick_place`
+> - `/collarobot/gesture`
+> - `/collarobot/pick_place`
 
 ---
 
