@@ -1,1 +1,0 @@
-pip3 install "opencv-contrib-python>=4.7" --break-system-packages
