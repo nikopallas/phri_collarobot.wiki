@@ -30,28 +30,32 @@ and **Elmo carriage/lift**.
 ## System Overview
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                   Operator / Client                  │
-└────────┬────────────────────────────────┬────────────┘
-         │ PickPlace action               │ Gesture action
-         ▼                                ▼
-┌─────────────────────┐        ┌─────────────────────┐
-│   pick_place_node   │        │    gesture_node      │
-│   (action server)   │        │   (action server)    │
-│                     │        │                      │
-│  pre-flight check   │◄──┐    │  multi-point traj    │
-│  dynamic sequence   │   │    │  smooth interpolation│
-│  1 s settle delay   │   └────┤  optional return pos │
-└──────────┬──────────┘        └──────────┬───────────┘
-           │                              │
-           ▼                              ▼
-  /joint_trajectory_controller/joint_trajectory
-  /robotiq_gripper_controller/gripper_cmd
+┌──────────────────────────────────────────────────────────────────────┐
+│  collarobot_perception                                               │
+│  state_publisher  ── ArUco detection ──► /collarobot/state (JSON)   │
+└─────────────────────────────┬────────────────────────────────────────┘
+                              │ std_msgs/String
+                              ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│  collarobot_controller                                               │
+│                                                                      │
+│  controller_node  ──────────────────────────────► gesture_node      │
+│    (state machine)   Gesture action                /collarobot/gesture│
+│         │                                                            │
+│         │ MoveIngredient action                                      │
+│         ▼                                                            │
+│  motion_coordinator_node                                             │
+│    tracks exact slot per ingredient                                  │
+│    resolves (id, destination) → (pick_slot, place_slot)             │
+│         │                                                            │
+│         │ PickPlace action                                           │
+│         ▼                                                            │
+│  pick_place_node          ──► /joint_trajectory_controller/...      │
+│    /collarobot/pick_place  ──► /robotiq_gripper_controller/...      │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-The operator **manually positions the carriage and lift** before triggering a
-pick-and-place sequence. The node verifies they are in the correct position
-before executing any motion. Gestures can be triggered independently at any time.
+The operator **manually positions the carriage and lift** before running the system. `pick_place_node` verifies their position before executing any motion. Gestures can be triggered independently by the controller at any time.
 
 ---
 
@@ -59,31 +63,57 @@ before executing any motion. Gestures can be triggered independently at any time
 
 ```
 phri_collarobot/
+│
 ├── collarobot_msgs/                  # Custom ROS2 interfaces
 │   └── action/
-│       ├── PickPlace.action          # Pick-and-place action
-│       └── Gesture.action            # Gesture action
+│       ├── PickPlace.action          # pick_place_node goal/result/feedback
+│       ├── Gesture.action            # gesture_node goal/result/feedback
+│       └── MoveIngredient.action     # motion_coordinator_node interface
 │
-└── collarobot_actions/               # All robot behaviour
-    └── collarobot_actions/
-        ├── positions.toml            # Named arm positions (edit / record here)
-        ├── gestures.toml             # Named gesture waypoint sequences
-        ├── pick_place_node.py        # Pick-and-place action server
-        ├── gesture_node.py           # Gesture action server
-        └── utils/
-            ├── record_position.py    # CLI: capture current robot state to TOML
-            ├── record_gesture.py     # CLI: interactively record gesture waypoints
-            ├── goto_position.py      # CLI: move arm to a named position
-            ├── goto_carriage_lift.py # CLI: move carriage/lift to recorded values
-            └── test_gripper.py       # CLI: test gripper at a specific position value
+├── collarobot_actions/               # Robot motion nodes + CLI tools
+│   ├── collarobot_actions/
+│   │   ├── positions.toml            # Named arm positions (always edit source here)
+│   │   ├── gestures.toml             # Named gesture waypoint sequences
+│   │   ├── pick_place_node.py        # Action server: /collarobot/pick_place
+│   │   ├── gesture_node.py           # Action server: /collarobot/gesture
+│   │   └── utils/
+│   │       ├── record_position.py    # CLI: capture current robot state to TOML
+│   │       ├── record_gesture.py     # CLI: interactively record gesture waypoints
+│   │       ├── goto_position.py      # CLI: move arm to a named position
+│   │       ├── goto_carriage_lift.py # CLI: move carriage/lift to recorded values
+│   │       └── test_gripper.py       # CLI: test gripper at a specific position value
+│   └── launch/
+│       └── collarobot_actions.launch.py  # Starts pick_place_node + gesture_node
+│
+├── collarobot_controller/            # State machine + motion coordinator
+│   ├── collarobot_controller/
+│   │   ├── controller_flow.py        # Main state machine (controller_node)
+│   │   ├── motion_coordinator_node.py # Slot tracking + MoveIngredient server
+│   │   ├── models.py                 # Decision logic (pick_action)
+│   │   └── flow.py                   # State definitions
+│   └── data/
+│       ├── ingredients_mapping.toml  # ArUco ID → fixed storage slot
+│       ├── ingredients.json          # Ingredient name list
+│       └── recipes.json              # Recipe definitions
+│
+└── collarobot_perception/            # Vision / ArUco detection
+    └── collarobot_perception/
+        ├── state_detection.py        # state_publisher → /collarobot/state
+        ├── transform_ArUco_tags.py   # ArUco pose estimation
+        └── detect_zones.py           # Table zone detection
 ```
 
 ---
 
 ## Build
 
-`collarobot_msgs` must be built **before** `collarobot_actions` because it
-generates the action types.
+`collarobot_msgs` must be built **before** the other packages because it generates the action types.
+
+> **DDS:** use CycloneDDS — FastDDS silently drops large messages.
+> ```bash
+> sudo apt install ros-jazzy-rmw-cyclonedds-cpp
+> echo 'export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp' >> ~/.bashrc && source ~/.bashrc
+> ```
 
 ```bash
 cd ~/collarobot_ws
@@ -92,15 +122,12 @@ git pull
 colcon build --packages-select collarobot_msgs --symlink-install
 source install/setup.bash
 
-colcon build --packages-select collarobot_actions --symlink-install
+colcon build --packages-select collarobot_actions collarobot_controller collarobot_perception --symlink-install
 source install/setup.bash
 ```
 
-> `--symlink-install` symlinks Python source files so edits to `.py` files take
-> effect immediately without rebuilding. TOML and data files are still copied
-> on build — always edit the source files at
-> `~/collarobot_ws/src/collarobot_actions/collarobot_actions/positions.toml` and
-> `~/collarobot_ws/src/collarobot_actions/collarobot_actions/gestures.toml`.
+> `--symlink-install` symlinks `.py` files so edits take effect immediately without rebuilding.
+> TOML and JSON data files are **copied** on build — always edit the source files in `~/collarobot_ws/src/`.
 
 ---
 
@@ -163,7 +190,7 @@ time_from_start = 2.5
 
 If `carriage` and/or `lift` are recorded in the `[home]` entry, `pick_place_node`
 will **verify** the current position of each axis before starting the sequence.
-The tolerance is `±0.05` (same units as `/elmo/id1/*/position/get`). If either
+The tolerance is `±0.05` (same units as `/elmo/id2/*/position/get`). If either
 axis is out of tolerance the action is aborted with a clear error message telling
 the operator what to adjust.
 
@@ -202,7 +229,7 @@ Move the carriage and lift to the required position manually or using
 ros2 run collarobot_actions goto_carriage_lift home
 ```
 
-The tool publishes the setpoint, then waits until `/elmo/id1/*/position/get`
+The tool publishes the setpoint, then waits until `/elmo/id2/*/position/get`
 confirms arrival within tolerance. It exits once both axes are in position
 (or after a 30 s timeout).
 
@@ -301,13 +328,12 @@ waypoints = [
 times = [1.0, 2.0]               # cumulative seconds from start of gesture
 ```
 
-Three gestures ship out of the box:
+Two gestures ship out of the box:
 
 | Gesture | Description | Status |
 |---------|-------------|--------|
 | `wiggle` | Joint-6 oscillates ±0.3 rad around home (dog-wag) | Ready to use |
-| `present` | Draw a circle in the air | **Placeholder** — record real waypoints |
-| `invite` | Beckoning / reach-and-retract | **Placeholder** — record real waypoints |
+| `circle` | Wrist traces a circle using joints 4+5 | Ready to use |
 
 ---
 
@@ -452,8 +478,8 @@ and a message describing what failed and where.
 | Action client | `/robotiq_gripper_controller/gripper_cmd` | `control_msgs/action/GripperCommand` | out |
 | Service client | `/robotiq_gripper_controller/set_parameters` | `rcl_interfaces/srv/SetParameters` | out |
 | Subscriber | `/joint_states` | `sensor_msgs/JointState` | in |
-| Subscriber | `/elmo/id1/carriage/position/get` | `std_msgs/Float32` | in |
-| Subscriber | `/elmo/id1/lift/position/get` | `std_msgs/Float32` | in |
+| Subscriber | `/elmo/id2/carriage/position/get` | `std_msgs/Float32` | in |
+| Subscriber | `/elmo/id2/lift/position/get` | `std_msgs/Float32` | in |
 
 ### gesture_node
 
@@ -462,11 +488,27 @@ and a message describing what failed and where.
 | Action server | `/collarobot/gesture` | `collarobot_msgs/action/Gesture` | in |
 | Publisher | `/joint_trajectory_controller/joint_trajectory` | `trajectory_msgs/JointTrajectory` | out |
 
+### motion_coordinator_node
+
+| Type | Name | Message | Direction |
+|------|------|---------|-----------|
+| Action server | `/collarobot/move_ingredient` | `collarobot_msgs/action/MoveIngredient` | in |
+| Action client | `/collarobot/pick_place` | `collarobot_msgs/action/PickPlace` | out |
+| Subscriber | `/collarobot/state` | `std_msgs/String` (JSON) | in |
+
+### controller_node
+
+| Type | Name | Message | Direction |
+|------|------|---------|-----------|
+| Subscriber | `/collarobot/state` | `std_msgs/String` (JSON) | in |
+| Action client | `/collarobot/move_ingredient` | `collarobot_msgs/action/MoveIngredient` | out |
+| Action client | `/collarobot/gesture` | `collarobot_msgs/action/Gesture` | out |
+
 ### goto_carriage_lift (CLI only)
 
 | Type | Name | Message | Direction |
 |------|------|---------|-----------|
-| Publisher | `/elmo/id1/carriage/position/set` | `std_msgs/Float32` | out |
-| Publisher | `/elmo/id1/lift/position/set` | `std_msgs/Float32` | out |
-| Subscriber | `/elmo/id1/carriage/position/get` | `std_msgs/Float32` | in |
-| Subscriber | `/elmo/id1/lift/position/get` | `std_msgs/Float32` | in |
+| Publisher | `/elmo/id2/carriage/position/set` | `std_msgs/Float32` | out |
+| Publisher | `/elmo/id2/lift/position/set` | `std_msgs/Float32` | out |
+| Subscriber | `/elmo/id2/carriage/position/get` | `std_msgs/Float32` | in |
+| Subscriber | `/elmo/id2/lift/position/get` | `std_msgs/Float32` | in |
