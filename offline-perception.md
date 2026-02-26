@@ -1,1 +1,0 @@
-$env:PYTHONPATH="collarobot_perception"; .venv/Scripts/python -m collarobot_perception.debug_capture --offline
